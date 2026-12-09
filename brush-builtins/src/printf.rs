@@ -45,10 +45,8 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for PrintfCommand {
             let mut result: Vec<u8> = vec![];
             format(self.format_and_args.as_slice(), &mut result)?;
 
-            // Convert to a string.
-            let result_str = String::from_utf8(result).map_err(|_| {
-                brush_core::ErrorKind::PrintfInvalidUsage("invalid UTF-8 output".into())
-            })?;
+            // Convert to a string, bytes that are not UTF-8 as stand-ins.
+            let result_str = brush_core::rawbytes::redecode(&result);
 
             // Assign to the selected variable.
             expansion::assign_to_named_parameter(
@@ -59,8 +57,13 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for PrintfCommand {
             )
             .await?;
         } else {
-            format(self.format_and_args.as_slice(), context.stdout())?;
+            // Format to bytes, then print stand-ins as the bytes they stand
+            // in for; what was formatted before an error is still printed.
+            let mut result: Vec<u8> = vec![];
+            let formatted = format(self.format_and_args.as_slice(), &mut result);
+            context.stdout().write_all(&brush_core::rawbytes::restore(&result))?;
             context.stdout().flush()?;
+            formatted?;
         }
 
         Ok(ExecutionResult::success())

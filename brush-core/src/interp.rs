@@ -2089,7 +2089,9 @@ fn setup_process_substitution(
 fn setup_open_file_with_contents(contents: &str) -> Result<OpenFile, error::Error> {
     let (reader, mut writer) = sys::pipes::pipe()?;
 
-    let bytes = contents.as_bytes();
+    // Stand-ins in the text are written as the bytes they stand in for.
+    let encoded = crate::rawbytes::encode(contents);
+    let bytes: &[u8] = &encoded;
 
     // ast-grep-ignore: platform-cfg-outside-sys
     #[cfg(any(target_os = "linux", target_os = "android"))]

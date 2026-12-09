@@ -19,7 +19,8 @@ impl AsyncPipeReader {
     }
 
     /// Reads until all writers have closed the pipe, yielding to other tasks
-    /// (e.g., the one writing to the pipe) whenever the pipe is empty.
+    /// (e.g., the one writing to the pipe) whenever the pipe is empty. Bytes
+    /// that are not UTF-8 become stand-ins ([`crate::rawbytes::decode`]).
     pub(crate) async fn read_to_string(&mut self) -> io::Result<String> {
         let mut bytes = vec![];
         loop {
@@ -32,6 +33,6 @@ impl AsyncPipeReader {
             }
         }
 
-        String::from_utf8(bytes).map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))
+        Ok(crate::rawbytes::decode(&bytes))
     }
 }

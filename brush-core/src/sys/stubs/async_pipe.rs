@@ -14,15 +14,17 @@ impl AsyncPipeReader {
         Ok(Self { inner: Some(fd) })
     }
 
+    /// Reads until all writers have closed the pipe; bytes that are not UTF-8
+    /// become stand-ins ([`crate::rawbytes::decode`]).
     pub(crate) async fn read_to_string(&mut self) -> io::Result<String> {
         let Some(reader) = self.inner.take() else {
             return Ok(String::new());
         };
 
         tokio::task::spawn_blocking(move || {
-            let mut s = String::new();
-            { reader }.read_to_string(&mut s)?;
-            Ok(s)
+            let mut bytes = vec![];
+            { reader }.read_to_end(&mut bytes)?;
+            Ok(crate::rawbytes::decode(&bytes))
         })
         .await
         .map_err(io::Error::other)?

@@ -36,6 +36,7 @@ pub mod pathsearch;
 pub mod patterns;
 pub mod processes;
 mod prompt;
+pub mod rawbytes;
 mod regex;
 pub mod results;
 mod shell;

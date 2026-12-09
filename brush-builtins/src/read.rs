@@ -371,6 +371,18 @@ impl InputReader {
             }
 
             match self.input.read_char_raw() {
+                // The encoding of a stand-in is read as its four bytes, so
+                // that it round-trips (see `brush_core::rawbytes`).
+                Ok(Some(ch)) if brush_core::rawbytes::byte_for(ch).is_some() => {
+                    let mut buf = [0; 4];
+                    let mut bytes = ch
+                        .encode_utf8(&mut buf)
+                        .bytes()
+                        .map(brush_core::rawbytes::char_for);
+                    let first = bytes.next().unwrap_or(ch);
+                    self.pending.extend(bytes);
+                    break first;
+                }
                 Ok(Some(ch)) => break ch,
                 Ok(None) => return Ok(InputEvent::Eof),
                 Err(e) if e.as_io_error().kind() == std::io::ErrorKind::WouldBlock => {
@@ -380,11 +392,9 @@ impl InputReader {
                     return Ok(InputEvent::WouldBlock);
                 }
                 Err(e) => {
-                    // Hand back the bytes it consumed, one at a time; the byte that broke
-                    // the sequence was left unconsumed, for the next call to re-read.
-                    //
-                    // TODO(utf-8): `line` is a `String`, so an invalid byte can't
-                    // round-trip; bash preserves it verbatim, we re-encode it.
+                    // Hand back the bytes it consumed, one at a time, each as its
+                    // stand-in (see `brush_core::rawbytes`); the byte that broke the
+                    // sequence was left unconsumed, for the next call to re-read.
                     if e.as_bytes().is_empty() {
                         if e.as_io_error().kind() == std::io::ErrorKind::TimedOut {
                             return Ok(InputEvent::Timeout);
@@ -392,7 +402,7 @@ impl InputReader {
                         return Err(e.into_io_error().into());
                     }
                     self.pending
-                        .extend(e.as_bytes().iter().copied().map(char::from));
+                        .extend(e.as_bytes().iter().copied().map(brush_core::rawbytes::char_for));
                 }
             }
         };

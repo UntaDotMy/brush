@@ -246,17 +246,18 @@ pub fn compose_launch_request<S: AsRef<str>, SE: extensions::ShellExtensions>(
     args: &[S],
     env: ProgramEnvironment,
 ) -> processes::LaunchRequest {
+    // A process gets text, not the shell's stand-ins: see `rawbytes::lossy`.
+    use crate::rawbytes::into_lossy;
+    let env = match env {
+        ProgramEnvironment::Empty => vec![],
+        ProgramEnvironment::Exported => compose_env(context.shell, None),
+        ProgramEnvironment::Command => compose_env(context.shell, Some(&program.to_string_lossy())),
+    };
     processes::LaunchRequest {
         program: program.to_owned(),
-        argv0: argv0.to_owned(),
-        args: args.iter().map(|arg| arg.as_ref().to_owned()).collect(),
-        env: match env {
-            ProgramEnvironment::Empty => vec![],
-            ProgramEnvironment::Exported => compose_env(context.shell, None),
-            ProgramEnvironment::Command => {
-                compose_env(context.shell, Some(&program.to_string_lossy()))
-            }
-        },
+        argv0: into_lossy(argv0.to_owned()),
+        args: args.iter().map(|arg| into_lossy(arg.as_ref().to_owned())).collect(),
+        env: env.into_iter().map(|(name, value)| (into_lossy(name), into_lossy(value))).collect(),
         working_dir: context.shell.working_dir().to_owned(),
         open_files: context.iter_fds().into(),
         process_group: processes::ProcessGroup::Inherit,

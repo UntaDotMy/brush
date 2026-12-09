@@ -220,6 +220,16 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
     /// * `path` - The path to get the absolute form of.
     pub fn absolute_path(&self, path: impl AsRef<Path>) -> PathBuf {
         let path = path.as_ref();
+        // A path is text to the system, not the shell's stand-ins: see
+        // `rawbytes::lossy`.
+        let text;
+        let path = match path.to_str().map(crate::rawbytes::lossy) {
+            Some(std::borrow::Cow::Owned(fixed)) => {
+                text = PathBuf::from(fixed);
+                text.as_path()
+            }
+            _ => path,
+        };
         if path.as_os_str().is_empty() || path.is_absolute() {
             path.to_owned()
         } else {
