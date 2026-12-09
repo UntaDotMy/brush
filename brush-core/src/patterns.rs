@@ -210,12 +210,15 @@ impl Pattern {
 
         tracing::debug!(target: trace_categories::PATTERN, "expanding pattern: {self:?}");
 
+        // File names are text to the system, not the shell's stand-ins: see
+        // `rawbytes::lossy`.
         let mut components: Vec<PatternWord> = vec![];
         for piece in &self.pieces {
             let mut split_result: VecDeque<_> = sys::fs::split_path_for_pattern(piece.as_str())
+                .map(|s| crate::rawbytes::lossy(s).into_owned())
                 .map(|s| match piece {
-                    PatternPiece::Pattern(_) => PatternPiece::Pattern(s.to_owned()),
-                    PatternPiece::Literal(_) => PatternPiece::Literal(s.to_owned()),
+                    PatternPiece::Pattern(_) => PatternPiece::Pattern(s),
+                    PatternPiece::Literal(_) => PatternPiece::Literal(s),
                 })
                 .collect();
 

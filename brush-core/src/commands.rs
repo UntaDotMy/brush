@@ -456,11 +456,14 @@ impl<'a, SE: extensions::ShellExtensions> SimpleCommand<'a, SE> {
         // We still haven't found a command to invoke. We'll need to look for an external command.
         // If we were given path directories to search, look through them for a match.
         // Otherwise, use our default search logic.
+        // A program's file name is text to the system, not the shell's
+        // stand-ins: see `rawbytes::lossy`.
+        let name = crate::rawbytes::lossy(&self.command_name);
         let path = match &self.path_dirs {
-            Some(path_dirs) if !sys::fs::contains_path_separator(&self.command_name) => {
-                pathsearch::resolve_command(path_dirs, self.command_name.as_str())
+            Some(path_dirs) if !sys::fs::contains_path_separator(&name) => {
+                pathsearch::resolve_command(path_dirs, name.as_ref())
             }
-            _ => self.shell.resolve_external_command(&self.command_name),
+            _ => self.shell.resolve_external_command(&name),
         };
 
         if let Some(path) = path {
