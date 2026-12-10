@@ -1205,9 +1205,9 @@ impl<'a, R: ?Sized + std::io::BufRead> Tokenizer<'a, R> {
             if next.is_none() {
                 // TODO(tokenizer): Verify we're not waiting on some terminating character?
                 // Verify we're out of all quotes.
-                if state.in_escape {
-                    return Err(TokenizerError::UnterminatedEscapeSequence);
-                }
+                // A backslash that ends the input escapes nothing; bash keeps it as a literal
+                // backslash (`bash -c 'echo a\'` prints `a\`).
+                state.in_escape = false;
                 match state.quote_mode {
                     QuoteMode::None => (),
                     QuoteMode::AnsiC(pos) => {
