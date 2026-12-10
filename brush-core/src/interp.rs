@@ -311,6 +311,15 @@ fn spawn_async_ao_list_in_task<'a, SE: extensions::ShellExtensions>(
         cloned_params.set_fd(openfiles::OpenFiles::STDIN_FD, null);
     }
 
+    // Let go of the standard output the job's own redirections replace, as a forked bash
+    // child does: otherwise the job's copy keeps a pipe open (e.g., a command substitution's,
+    // whose reader then waits for the job to end).
+    if job_replaces_stdout(ao_list) {
+        cloned_params
+            .open_files
+            .remove_fd(openfiles::OpenFiles::STDOUT_FD);
+    }
+
     // The job runs in a shell of its own, so only its status leaves it.
     let join_handle = shell.task_spawner().spawn(async move {
         let result = cloned_ao_list
@@ -324,6 +333,88 @@ fn spawn_async_ao_list_in_task<'a, SE: extensions::ShellExtensions>(
         ao_list.to_string(),
         jobs::JobState::Running,
     ))
+}
+
+/// Whether a background job is one command whose own redirections replace its standard
+/// output before anything could use it, as in `sleep 9 >/dev/null 2>&1 &`: no redirection
+/// of it, then or later, refers to the job's standard output as it started. Its words, which
+/// a simple command expands before its redirections apply, never write to standard output.
+/// Anything not plain enough to follow here (a process substitution, or a duplicate that's
+/// expanded or moves a descriptor) keeps standard output.
+fn job_replaces_stdout(ao_list: &ast::AndOrList) -> bool {
+    use std::collections::HashMap;
+
+    const STDOUT: ShellFd = openfiles::OpenFiles::STDOUT_FD;
+
+    if !ao_list.additional.is_empty() || ao_list.first.seq.len() != 1 {
+        return false;
+    }
+    let redirects: Vec<&ast::IoRedirect> = match &ao_list.first.seq[0] {
+        ast::Command::Simple(simple) => {
+            let mut redirects = vec![];
+            let prefix = simple.prefix.iter().flat_map(|p| p.0.iter());
+            let suffix = simple.suffix.iter().flat_map(|s| s.0.iter());
+            for item in prefix.chain(suffix) {
+                match item {
+                    CommandPrefixOrSuffixItem::IoRedirect(redirect) => redirects.push(redirect),
+                    CommandPrefixOrSuffixItem::ProcessSubstitution(..) => return false,
+                    _ => (),
+                }
+            }
+            redirects
+        }
+        ast::Command::Compound(_, Some(list)) => list.0.iter().collect(),
+        _ => return false,
+    };
+
+    // What each descriptor the redirections set refers to: `Some(n)` for the job's descriptor
+    // `n` as it started, `None` for something opened (or closed) here. Any other descriptor
+    // still refers to its own starting one.
+    let mut refers_to: HashMap<ShellFd, Option<ShellFd>> = HashMap::new();
+    let lookup = |map: &HashMap<ShellFd, Option<ShellFd>>, fd: ShellFd| -> Option<ShellFd> {
+        map.get(&fd).copied().unwrap_or(Some(fd))
+    };
+    for redirect in redirects {
+        match redirect {
+            ast::IoRedirect::File(fd, kind, target) => {
+                let default_fd = match kind {
+                    ast::IoFileRedirectKind::Read
+                    | ast::IoFileRedirectKind::ReadAndWrite
+                    | ast::IoFileRedirectKind::DuplicateInput => 0,
+                    _ => 1,
+                };
+                let dest = fd.unwrap_or(default_fd);
+                let source = match target {
+                    ast::IoFileRedirectTarget::Filename(_) => None,
+                    ast::IoFileRedirectTarget::Fd(source) => lookup(&refers_to, *source),
+                    ast::IoFileRedirectTarget::Duplicate(word) => {
+                        let text = word.value.as_str();
+                        if text == "-" {
+                            None
+                        } else if !text.is_empty() && text.chars().all(|c| c.is_ascii_digit()) {
+                            let Ok(source) = text.parse::<ShellFd>() else {
+                                return false;
+                            };
+                            lookup(&refers_to, source)
+                        } else {
+                            return false;
+                        }
+                    }
+                    ast::IoFileRedirectTarget::ProcessSubstitution(..) => return false,
+                };
+                refers_to.insert(dest, source);
+            }
+            ast::IoRedirect::HereDocument(fd, _) | ast::IoRedirect::HereString(fd, _) => {
+                refers_to.insert(fd.unwrap_or(0), None);
+            }
+            ast::IoRedirect::OutputAndError(..) => {
+                refers_to.insert(1, None);
+                refers_to.insert(2, None);
+            }
+        }
+    }
+
+    lookup(&refers_to, STDOUT).is_none() && !refers_to.values().any(|v| *v == Some(STDOUT))
 }
 
 #[async_trait::async_trait]
