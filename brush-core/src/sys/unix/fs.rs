@@ -220,6 +220,13 @@ pub fn open_null_file() -> Result<std::fs::File, error::Error> {
     Ok(f)
 }
 
+/// Returns the native path an MSYS-style drive path (`/c/dir`) names.
+///
+/// On Unix, `/c/dir` is just a path: there are no drives.
+pub const fn msys_drive_path(_path: &Path) -> Option<PathBuf> {
+    None
+}
+
 /// Gives the platform an opportunity to handle a special file path (e.g. `/dev/null`).
 pub const fn try_open_special_file(_path: &Path) -> Option<Result<std::fs::File, std::io::Error>> {
     None

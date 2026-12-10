@@ -204,8 +204,10 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
     /// * `name` - The name of the command.
     pub fn resolve_external_command(&mut self, name: &str) -> Option<PathBuf> {
         if crate::sys::fs::contains_path_separator(name) {
+            let path = crate::sys::fs::msys_drive_path(Path::new(name))
+                .unwrap_or_else(|| PathBuf::from(name));
             Some(crate::sys::fs::resolve_executable_path(
-                PathBuf::from(name),
+                path,
                 self.working_dir(),
             ))
         } else {
@@ -230,6 +232,9 @@ impl<SE: crate::extensions::ShellExtensions> crate::Shell<SE> {
             }
             _ => path,
         };
+        if let Some(drive_path) = crate::sys::fs::msys_drive_path(path) {
+            return drive_path;
+        }
         if path.as_os_str().is_empty() || path.is_absolute() {
             path.to_owned()
         } else {

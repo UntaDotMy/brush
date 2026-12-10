@@ -164,6 +164,24 @@ pub fn try_open_special_file(path: &Path) -> Option<Result<std::fs::File, std::i
     }
 }
 
+/// Returns the Windows path an MSYS-style drive path names, as Git Bash reads it: `/c` is
+/// `C:\` and `/c/dir/f` is `C:/dir/f` (a lone drive letter as the first component, either
+/// case). Any other path (`//c`, `/cd`, `c/dir`, `/dev/null`) gives `None`.
+pub fn msys_drive_path(path: &Path) -> Option<PathBuf> {
+    let rest = path.to_str()?.strip_prefix('/')?;
+    let mut chars = rest.chars();
+    let drive = chars.next().filter(char::is_ascii_alphabetic)?;
+    let after = chars.as_str();
+    if !(after.is_empty() || after.starts_with('/')) {
+        return None;
+    }
+    let mut mapped = String::with_capacity(rest.len() + 2);
+    mapped.push(drive.to_ascii_uppercase());
+    mapped.push(':');
+    mapped.push_str(if after.is_empty() { "\\" } else { after });
+    Some(PathBuf::from(mapped))
+}
+
 /// Returns the default paths where executables are typically found on Windows.
 pub(crate) fn get_default_executable_search_paths() -> Vec<PathBuf> {
     default_system_paths()

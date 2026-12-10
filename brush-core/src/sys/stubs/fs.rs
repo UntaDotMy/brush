@@ -40,6 +40,13 @@ pub fn try_open_special_file(
     None
 }
 
+/// Returns the native path an MSYS-style drive path (`/c/dir`) names.
+///
+/// Stub implementation: such paths only mean a drive on Windows.
+pub const fn msys_drive_path(_path: &std::path::Path) -> Option<std::path::PathBuf> {
+    None
+}
+
 /// Returns the path to the system-wide shell profile script.
 ///
 /// Stub implementation that returns `None`.

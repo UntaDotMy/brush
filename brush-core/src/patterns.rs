@@ -244,6 +244,33 @@ impl Pattern {
             sys::fs::pattern_path_root(&flattened)
         });
 
+        // A root followed by a lone drive letter, as in `/c/dir/*`, is that drive where
+        // MSYS-style drive paths mean one (see `sys::fs::msys_drive_path`); the matches are
+        // shown as written, from `/c/`.
+        let mut drive_shown_as = None;
+        let absolute_root = match (absolute_root, components.get(1)) {
+            (Some(root), Some(second)) if components.len() > 2 && root.as_os_str() == "/" => {
+                let letter: String = second.iter().map(PatternPiece::to_unescaped_str).collect();
+                let is_literal = !second.iter().any(|piece| {
+                    matches!(piece, PatternPiece::Pattern(_))
+                        && requires_expansion(piece.as_str(), self.enable_extended_globbing)
+                });
+                match sys::fs::msys_drive_path(Path::new(&format!("/{letter}"))) {
+                    Some(drive) if is_literal => {
+                        components.remove(1);
+                        drive_shown_as = Some((
+                            sys::fs::normalize_path_separators(&drive.to_string_lossy())
+                                .into_owned(),
+                            format!("/{letter}/"),
+                        ));
+                        Some(drive)
+                    }
+                    _ => Some(root),
+                }
+            }
+            (root, _) => root,
+        };
+
         let prefix_to_remove;
         let mut paths_so_far = if let Some(root) = absolute_root {
             prefix_to_remove = None;
@@ -357,6 +384,12 @@ impl Pattern {
                     && let Some(stripped) = path_ref.strip_prefix(prefix_to_remove.as_str())
                 {
                     path_ref = stripped;
+                }
+
+                if let Some((drive, shown_as)) = &drive_shown_as
+                    && let Some(rest) = path_ref.strip_prefix(drive.as_str())
+                {
+                    return Some(format!("{shown_as}{rest}"));
                 }
 
                 Some(path_ref.to_string())
