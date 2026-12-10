@@ -2177,6 +2177,11 @@ fn setup_process_substitution(
     Ok((candidate_fd_num, target_file))
 }
 
+/// Bytes a Windows anonymous pipe holds before a write waits for a reader.
+// ast-grep-ignore: platform-cfg-outside-sys
+#[cfg(windows)]
+const WINDOWS_PIPE_BUFFER: usize = 4096;
+
 fn setup_open_file_with_contents(contents: &str) -> Result<OpenFile, error::Error> {
     let (reader, mut writer) = sys::pipes::pipe()?;
 
@@ -2192,6 +2197,21 @@ fn setup_open_file_with_contents(contents: &str) -> Result<OpenFile, error::Erro
         let len = i32::try_from(bytes.len())
             .map_err(|_err| error::Error::from(error::ErrorKind::TooMuchData))?;
         nix::fcntl::fcntl(reader.as_fd(), nix::fcntl::FcntlArg::F_SETPIPE_SZ(len))?;
+    }
+
+    // A Windows pipe holds 4 KiB, and nothing reads it until the command
+    // starts, so a longer text is written by a thread of its own, which ends
+    // once all is written or the read end is closed, read or not.
+    // ast-grep-ignore: platform-cfg-outside-sys
+    #[cfg(windows)]
+    if bytes.len() > WINDOWS_PIPE_BUFFER {
+        let owned = bytes.to_vec();
+        std::thread::Builder::new()
+            .name("here-document".into())
+            .spawn(move || {
+                let _ = writer.write_all(&owned);
+            })?;
+        return Ok(reader.into());
     }
 
     writer.write_all(bytes)?;
