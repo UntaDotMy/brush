@@ -335,16 +335,101 @@ struct ExpansionFrame {
     /// arithmetic expansion's contents, `<<` is always a shift; see
     /// [`NestedExpansion::is_arithmetic`].)
     arithmetic_command_parens: usize,
+    /// The `case` commands open in the contents, innermost last. In a pattern list, a `)`
+    /// ends a pattern, not the expansion, as bash reads it.
+    cases: Vec<CaseState>,
+    /// The last word token of the contents, if the last token was a word: a reserved word
+    /// counts only where a command starts.
+    last_word: Option<String>,
 }
 
+/// Where the tokens of a `case` command being read are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CaseState {
+    /// After `case`, before the word it matches.
+    Word,
+    /// Before `in`.
+    In,
+    /// In a pattern list, before its `)`.
+    Patterns,
+    /// In the commands after a pattern list's `)`.
+    Commands,
+}
+
+/// Words after which a reserved word still starts a command.
+const COMMAND_STARTING_WORDS: &[&str] = &[
+    "then", "do", "else", "elif", "if", "while", "until", "!", "{", "time",
+];
+
 impl ExpansionFrame {
+    /// Whether the contents are in a `case` pattern list, where `(` and `)` belong to patterns.
+    fn in_case_patterns(&self) -> bool {
+        self.cases.last() == Some(&CaseState::Patterns)
+    }
+
+    /// Notes a token read from the frame's own contents, following any `case` command in
+    /// them far enough to know where its pattern lists are.
+    fn note_token(&mut self, result: &TokenizeResult) {
+        if matches!(
+            result.reason,
+            TokenEndReason::HereDocumentBodyStart
+                | TokenEndReason::HereDocumentBodyEnd
+                | TokenEndReason::HereDocumentEndTag
+        ) {
+            return;
+        }
+        match &result.token {
+            Some(Token::Word(text, _)) => {
+                // Blanks are kept in tokens here; a word is what's between them.
+                let word = text.trim_matches(|c| c == ' ' || c == '\t');
+                if word.is_empty() {
+                    return;
+                }
+                let command_start = self
+                    .last_word
+                    .as_deref()
+                    .is_none_or(|w| COMMAND_STARTING_WORDS.contains(&w));
+                match self.cases.last_mut() {
+                    Some(state @ CaseState::Word) => *state = CaseState::In,
+                    Some(state @ CaseState::In) if word == "in" => *state = CaseState::Patterns,
+                    Some(CaseState::Patterns) if word == "esac" => {
+                        self.cases.pop();
+                    }
+                    Some(CaseState::Commands) if command_start && word == "esac" => {
+                        self.cases.pop();
+                    }
+                    Some(CaseState::Patterns) => {}
+                    _ if command_start && word == "case" => self.cases.push(CaseState::Word),
+                    _ => {}
+                }
+                self.last_word = Some(word.to_owned());
+            }
+            Some(Token::Operator(text, _)) => {
+                let operator = text.trim_matches(|c| c == ' ' || c == '\t');
+                if let Some(state) = self.cases.last_mut() {
+                    match (*state, operator) {
+                        (CaseState::Patterns, ")") => *state = CaseState::Commands,
+                        (CaseState::Commands, ";;" | ";&" | ";;&") => *state = CaseState::Patterns,
+                        _ => {}
+                    }
+                }
+                self.last_word = None;
+            }
+            None => {}
+        }
+    }
+
     /// Notes that `c` was read unquoted from the frame's own contents (not from anything
     /// nested in them), keeping count of the closing chars the expansion needs: an opener
     /// needs one more, and a closing char that doesn't end the expansion closes an opener.
+    /// In a `case` pattern list, parens belong to the patterns and count for nothing.
     fn note_unquoted_char(&mut self, c: char) {
         let Some(expansion) = self.expansion else {
             return;
         };
+        if self.in_case_patterns() && matches!(c, '(' | ')') {
+            return;
+        }
         if expansion.opening_char() == Some(c) {
             self.closers_needed += 1;
         } else if expansion.closing_char() == c {
@@ -979,6 +1064,7 @@ impl<'a, R: ?Sized + std::io::BufRead> Tokenizer<'a, R> {
                 _ => (),
             }
 
+            self.cross_state.frame.note_token(&result);
             append_expansion_token(state, &mut bodies, &result);
         }
     }
@@ -1319,6 +1405,7 @@ impl<'a, R: ?Sized + std::io::BufRead> Tokenizer<'a, R> {
                 && !state.in_operator()
                 && closing_char == Some(c)
                 && self.cross_state.frame.closers_needed == 1
+                && !self.cross_state.frame.in_case_patterns()
             {
                 let reason = if state.started_token() {
                     TokenEndReason::Other
@@ -2490,6 +2577,19 @@ HERE2
         assert_eq!(
             command_substitution_body("echo “é”) ü", &options)?,
             "echo “é”"
+        );
+        // A `case` pattern's `)` ends the pattern, not the command; `esac` ends the patterns.
+        assert_eq!(
+            command_substitution_body(
+                "case a in a) echo A;; (b|c) case x in x) :;; esac;; esac) rest",
+                &options
+            )?,
+            "case a in a) echo A;; (b|c) case x in x) :;; esac;; esac"
+        );
+        // Not at a command's start, `case` is a plain word.
+        assert_eq!(
+            command_substitution_body("echo case a in a) rest", &options)?,
+            "echo case a in a"
         );
         Ok(())
     }
