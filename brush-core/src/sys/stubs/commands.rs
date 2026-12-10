@@ -91,12 +91,12 @@ pub trait CommandFdInjectionExt {
 impl CommandFdInjectionExt for std::process::Command {
     fn inject_fds(
         &mut self,
-        mut open_files: impl Iterator<Item = (ShellFd, openfiles::OpenFile)>,
+        _open_files: impl Iterator<Item = (ShellFd, openfiles::OpenFile)>,
     ) -> Result<(), error::Error> {
-        if open_files.next().is_some() {
-            return Err(error::ErrorKind::NotSupportedOnThisPlatform("fd redirections").into());
-        }
-
+        // A child process here gets only its standard streams; there is no way
+        // to hand it more. The shell keeps its other descriptors, and the
+        // child starts without them, as a Windows program run from bash on
+        // Windows does.
         Ok(())
     }
 }
