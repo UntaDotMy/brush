@@ -13,6 +13,11 @@ pub(crate) struct PwdCommand {
     #[arg(short = 'P', overrides = "-L")]
     physical: bool,
 
+    /// Print the directory as a Windows path with `/` separators (`C:/dir`), as Git
+    /// Bash's `pwd -W` does.
+    #[arg(short = 'W')]
+    windows_form: bool,
+
     /// Operands, which are ignored. Options before the first operand are
     /// still misuse; everything after it is an operand.
     #[arg(positional, stop_flags, hide)]
@@ -40,7 +45,20 @@ impl<SE: brush_core::ShellExtensions> builtins::Builtin<SE> for PwdCommand {
             cwd = cwd.canonicalize()?.into();
         }
 
-        writeln!(context.stdout(), "{}", cwd.to_string_lossy())?;
+        let mut text = cwd.to_string_lossy();
+        // Canonical Windows paths are verbatim (`\\?\C:\dir`); show them the usual way.
+        if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+            text = format!(r"\\{rest}").into();
+        } else if let Some(rest) = text.strip_prefix(r"\\?\")
+            && rest.as_bytes().get(1) == Some(&b':')
+        {
+            text = rest.to_owned().into();
+        }
+        if self.windows_form {
+            text = text.replace('\\', "/").into();
+        }
+
+        writeln!(context.stdout(), "{text}")?;
 
         Ok(ExecutionResult::success())
     }
